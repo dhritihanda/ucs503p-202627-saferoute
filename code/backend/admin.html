@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SafeRoute database (live)</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 24px; background: #f7f6f2; color: #17171e; }
+  h1 { margin: 0 0 4px } small { color: #85837a }
+  h2 { margin: 26px 0 8px; font-size: 16px }
+  table { border-collapse: collapse; background: #fff; width: 100%; }
+  th, td { border: 1px solid #e6e3d8; padding: 6px 10px; text-align: left; font-size: 13px; vertical-align: top; }
+  th { background: #14141c; color: #f4f3ee; font-weight: 600; }
+  tr.new td { background: #fff6d6; }
+  .wrap { overflow-x: auto; }
+</style>
+</head>
+<body>
+<h1>SafeRoute database</h1>
+<small>Live view of <code>saferoute.db</code>, refreshes every 2 seconds. New or changed rows flash yellow.</small>
+<div id="out"></div>
+<script>
+const TABLES = ["sos", "reports", "contacts", "edges", "nodes"];
+const seen = {};
+function cell(k, v) {
+  if ((k === "created" || k === "updated") && v) return new Date(v * 1000).toLocaleString();
+  return v === null ? "" : String(v);
+}
+async function load() {
+  let html = "";
+  for (const t of TABLES) {
+    const res = await fetch("/api/admin/" + t);
+    if (!res.ok) { document.getElementById("out").innerHTML = "<p>Admin view is disabled.</p>"; return; }
+    const rows = await res.json();
+    const cols = rows.length ? Object.keys(rows[0]) : [];
+    html += `<h2>${t} <small>(${rows.length} rows)</small></h2><div class="wrap"><table><tr>` +
+      cols.map(c => `<th>${c}</th>`).join("") + "</tr>";
+    for (const r of rows) {
+      const sig = JSON.stringify(r), key = t + (r.id ?? r.code);
+      const changed = key in seen && seen[key] !== sig;
+      const isNew = Object.keys(seen).length && !(key in seen);
+      seen[key] = sig;
+      html += `<tr class="${changed || isNew ? "new" : ""}">` +
+        cols.map(c => `<td>${cell(c, r[c]).replace(/[&<>]/g, m => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[m]))}</td>`).join("") + "</tr>";
+    }
+    html += "</table></div>";
+  }
+  document.getElementById("out").innerHTML = html;
+}
+load(); setInterval(load, 2000);
+</script>
+</body>
+</html>
