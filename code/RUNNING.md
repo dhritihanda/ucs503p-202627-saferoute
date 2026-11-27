@@ -1,5 +1,32 @@
 # SafeRoute: run, configure and demo
 
+## What changed in this version
+- **Search any place** in Patiala (or anywhere) from the two boxes, or tap the map to drop a pin. The standard campus places are one tap away.
+- **Walking routes on real roads** (OpenStreetMap data through OSRM), up to 3 options, each with a safety score, colour-coded stretches and the reasons behind the score.
+- **Full-screen navigation** with turn-by-turn steps, ETA, high-risk warnings, optional voice, GPS or a "Demo walk" for presenting on a laptop (1x to 60x speed), and automatic re-routing in GPS mode.
+- **Map styles** (Streets, Satellite, Terrain) and a **Safety layer** showing community reports.
+- No API keys are needed for any of it. If the internet services are unreachable the app falls back to the offline campus demo network.
+
+## 0. First time after merging this update
+Delete the old files that this version no longer uses:
+```
+cd "code/frontend/src"
+rm -f MapView.jsx MapView.test.jsx live.css icons.jsx
+```
+Then run the backend and frontend as in sections 1 and 2.
+
+## Check that the internet services work
+Open the app, click **Check services** at the bottom of the left panel. Or: `http://localhost:5000/api/status?check=1`.
+Services used (all free, no keys): Photon (place search), routing.openstreetmap.de OSRM (walking routes), Overpass (street lighting and shops).
+You can point them somewhere else with `PHOTON_URL`, `OSRM_URL`, `OVERPASS_URL` in `backend/.env`.
+
+## Try it without internet
+```
+cd code/backend
+python tests/mock_services.py 9911 &
+PHOTON_URL=http://127.0.0.1:9911 OSRM_URL=http://127.0.0.1:9911 OVERPASS_URL=http://127.0.0.1:9911/interpreter python app.py
+```
+
 Everything below is run from the project root (the folder that contains `code/`).
 
 ## 1. Quick start (two terminals)
@@ -58,8 +85,8 @@ The tracking page (`/track/<id>`) listens to `/api/sos/<id>/stream` (Server-Sent
 
 ## 7. Tests
 ```
-cd code/backend  && python -m pytest -q
-cd code/frontend && npm test
+cd code/backend  && python -m pytest -q      # 24 tests, includes the safety ranking on mocked real roads
+cd code/frontend && npm test                 # 15 tests: maths, search, routes, report
 ```
 
 ## 8. Demo script (about 4 minutes)

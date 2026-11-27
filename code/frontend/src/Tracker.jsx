@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import * as api from "./api.js";
-import MapView from "./MapView.jsx";
+import MapCanvas from "./components/MapCanvas.jsx";
 
-// Page opened from the SOS link (/track/<id>): shows the sender's live location.
+// Page opened from the SOS text message (/track/<id>): shows the sender's live location.
 export default function Tracker({ id }) {
   const [state, setState] = useState({ data: null, error: "" });
   const [now, setNow] = useState(() => Date.now());
@@ -12,37 +12,26 @@ export default function Tracker({ id }) {
     let es = null;
     let poll = null;
     const apply = (data) => alive && setState({ data, error: "" });
-    // safety net for browsers without EventSource or when the stream drops
-    const startPolling = () => {
+    const startPolling = () => {  // safety net when the live stream is not available
       if (poll) return;
-      const load = () =>
-        api.getSos(id).then(apply).catch((e) => alive && setState((s) => ({ ...s, error: e.message })));
+      const load = () => api.getSos(id).then(apply).catch((e) => alive && setState((s) => ({ ...s, error: e.message })));
       load();
       poll = setInterval(load, 3000);
     };
-
     if ("EventSource" in window) {
-      es = new EventSource(`/api/sos/${id}/stream`); // real-time push from the server
+      es = new EventSource(`/api/sos/${id}/stream`);
       es.onmessage = (e) => {
         const data = JSON.parse(e.data);
         apply(data);
-        if (data.active === 0) es.close(); // alert ended: nothing more will arrive
+        if (data.active === 0) es.close();
       };
-      es.addEventListener("gone", () => {
-        es.close();
-        if (alive) setState({ data: null, error: "This alert does not exist." });
-      });
+      es.addEventListener("gone", () => { es.close(); if (alive) setState({ data: null, error: "This alert does not exist." }); });
       es.onerror = startPolling;
     } else {
       startPolling();
     }
     const tick = setInterval(() => setNow(Date.now()), 1000);
-    return () => {
-      alive = false;
-      if (es) es.close();
-      clearInterval(poll);
-      clearInterval(tick);
-    };
+    return () => { alive = false; if (es) es.close(); clearInterval(poll); clearInterval(tick); };
   }, [id]);
 
   const { data, error } = state;
@@ -50,31 +39,22 @@ export default function Tracker({ id }) {
   const ago = data ? Math.max(0, Math.round(now / 1000 - data.updated)) : 0;
 
   return (
-    <div className="app app-sos">
-      <header className="topbar">
-        <div className="brand">
-          <div className="brand-mark"><span>SR</span></div>
-          <span className="brand-name">SafeRoute</span>
-        </div>
-      </header>
-      <main className="page tracker-page">
-        <div className="tracker-head">
-          <p className="eyebrow">Live location</p>
-          <h1>{!data ? "Looking for this alert…" : active ? "Someone needs help" : "Alert ended"}</h1>
-          {data && (
-            <p>
-              {active ? "Live" : "Ended"} · updated {ago}s ago · {data.lat.toFixed(5)}, {data.lng.toFixed(5)}
-            </p>
-          )}
-          {error && <p className="banner-error">{error}</p>}
-        </div>
+    <div className="shell tracker">
+      <MapCanvas sos={data ? { lat: data.lat, lng: data.lng, active } : null}
+        view={data ? { key: "first", center: [data.lat, data.lng], zoom: 17 } : null} />
+      <div className="tracker-card">
+        <div className="brand"><span className="brand-mark">SR</span><span className="brand-text"><strong>SafeRoute</strong><small>Live location</small></span></div>
+        <h1 className={active ? "live" : ""}>{!data ? "Looking for this alert…" : active ? "Someone needs help" : "This alert has ended"}</h1>
         {data && (
-          <MapView
-            mode="pin"
-            pin={{ lat: data.lat, lng: data.lng, active }}
-          />
+          <p>
+            {active && <span className="live-dot" />}
+            {active ? "Live" : "Ended"} · updated {ago}s ago
+            <small>{data.lat.toFixed(5)}, {data.lng.toFixed(5)}</small>
+          </p>
         )}
-      </main>
+        {error && <p className="alert danger">{error}</p>}
+        {data && <a className="primary link" href={`https://www.google.com/maps?q=${data.lat},${data.lng}`} target="_blank" rel="noreferrer">Open in a maps app</a>}
+      </div>
     </div>
   );
 }

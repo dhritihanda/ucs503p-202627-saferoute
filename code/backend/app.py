@@ -3,8 +3,11 @@ from flask import Flask, Response, jsonify, request, send_from_directory
 from flask_cors import CORS
 from database import DB_PATH, UPLOAD_DIR, close_db, get_db, get_nodes
 from routing import build_route
-from safety import add_report, heatmap
+from safety import heatmap
+import providers
+from navigate import graph_fallback, navigate
 from notify import send_sms
+from reports import add_report_anywhere
 from seed import seed
 
 try:  # optional: load keys from backend/.env
@@ -41,9 +44,63 @@ def sms_configured():
 @app.get("/api/status")
 def status():
     """What the setup looks like right now (used by the SOS screen to explain what will happen)."""
-    return jsonify(sms="twilio" if sms_configured() else "simulated", public_url=PUBLIC_URL,
-                   public_url_is_local=("localhost" in PUBLIC_URL or "127.0.0.1" in PUBLIC_URL),
-                   admin=admin_enabled())
+    info = dict(sms="twilio" if sms_configured() else "simulated", public_url=PUBLIC_URL,
+                public_url_is_local=("localhost" in PUBLIC_URL or "127.0.0.1" in PUBLIC_URL),
+                admin=admin_enabled())
+    if request.args.get("check") == "1":  # live test of the search / routing / lighting services
+        info["services"] = providers.check_services()
+    return jsonify(info)
+
+
+def parse_point(text):
+    try:
+        lat, lng = (float(x) for x in (text or "").split(","))
+    except ValueError:
+        return None
+    return (lat, lng) if -90 <= lat <= 90 and -180 <= lng <= 180 else None
+
+
+@app.get("/api/geocode")
+def geocode():
+    """Search any place. Seeded campus places come first, the rest comes from OpenStreetMap (Photon)."""
+    q = request.args.get("q", "").strip()
+    if len(q) < 2:
+        return jsonify(results=[])
+    local = [{"id": f"demo:{k}", "name": v[0], "label": f"{v[0]} (campus demo place)", "lat": v[1], "lng": v[2],
+              "kind": "demo"} for k, v in get_nodes(get_db()).items() if q.lower() in v[0].lower()]
+    try:
+        lat, lng = request.args.get("lat", type=float), request.args.get("lng", type=float)
+        remote, error = providers.geocode(q, lat, lng), None
+    except providers.ProviderError as exc:
+        remote, error = [], str(exc)
+    return jsonify(results=(local + remote)[:8], error=error)
+
+
+@app.get("/api/reverse")
+def reverse():
+    lat, lng = request.args.get("lat", type=float), request.args.get("lng", type=float)
+    if lat is None or lng is None:
+        return bad_request("lat and lng are required")
+    return jsonify(providers.reverse(lat, lng))
+
+
+@app.get("/api/navigate")
+def navigate_route():
+    """Walking routes between ANY two points, ranked by travel time and by our safety score."""
+    a, b = parse_point(request.args.get("from")), parse_point(request.args.get("to"))
+    if not a or not b:
+        return bad_request("'from' and 'to' must look like lat,lng")
+    if a == b:
+        return bad_request("Start and destination are the same")
+    night = request.args.get("night") == "1"
+    try:
+        return jsonify(navigate(get_db(), a, b, night))
+    except providers.ProviderError as exc:
+        fallback = graph_fallback(get_db(), a, b, night)
+        if fallback:
+            fallback["detail"] = str(exc)  # shown under the notice so the real reason is never hidden
+            return jsonify(fallback)
+        return bad_request(f"Routing service unreachable ({exc}). Check your internet connection.", 503)
 
 
 @app.get("/api/places")
@@ -89,7 +146,7 @@ def create_report():
             return bad_request("Photo must be a jpg, png, webp or gif image")
         photo = uuid.uuid4().hex + ext
         file.save(os.path.join(UPLOAD_DIR, photo))
-    segment, risk = add_report(get_db(), lat, lng, categories, description, photo)
+    segment, risk = add_report_anywhere(get_db(), lat, lng, categories, description, photo)
     return jsonify(ok=True, segment=segment, new_risk=risk), 201
 
 
@@ -97,7 +154,7 @@ def create_report():
 def list_reports():
     rows = get_db().execute(
         "SELECT r.*, e.name AS road FROM reports r LEFT JOIN edges e ON e.id = r.edge_id "
-        "ORDER BY r.created DESC LIMIT 20")
+        "ORDER BY r.created DESC LIMIT ?", (min(request.args.get("limit", 20, type=int), 500),))
     return jsonify([dict(r) for r in rows])
 
 
