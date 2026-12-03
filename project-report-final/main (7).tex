@@ -1,0 +1,508 @@
+\documentclass[11pt,letterpaper,twoside,openany]{book}
+\usepackage[inner=1.5in,outer=1in,top=1.2in,bottom=1.2in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath}
+\usepackage{array}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,calc}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{tocloft}
+\usepackage[hidelinks]{hyperref}
+
+\setlength{\headheight}{14pt}
+\setlength{\parindent}{1.5em}
+\setlength{\parskip}{0pt}
+\renewcommand{\arraystretch}{1.05}
+\newcommand{\code}[1]{\texttt{#1}}
+
+% ---------- chapter headings (as in the mid-semester report) ----------
+\titleformat{\chapter}[display]{\raggedleft\bfseries}{\large\chaptertitlename\ \thechapter}{6pt}{\fontsize{28}{32}\selectfont}[\vspace{3pt}\titlerule]
+\titleformat{name=\chapter,numberless}[block]{\raggedleft\bfseries\fontsize{28}{32}\selectfont}{}{0pt}{}[\vspace{3pt}\titlerule]
+\titlespacing*{\chapter}{0pt}{20pt}{34pt}
+\setcounter{tocdepth}{2}
+\setlength{\cftbeforechapskip}{6pt}
+\setlength{\cftbeforesecskip}{0pt}
+\setlength{\cftbeforesubsecskip}{0pt}
+\setlength{\cftbeforetoctitleskip}{0pt}
+\setlength{\cftaftertoctitleskip}{0pt}
+
+% ---------- headers (as in the mid-semester report) ----------
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[LE]{\thepage\quad UCS503 - Software Engineering (Project)}
+\fancyhead[RO]{SafeRoute\quad\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\fancypagestyle{plain}{\fancyhf{}\renewcommand{\headrulewidth}{0pt}\fancyfoot[C]{}}
+
+\begin{document}
+
+% ---------- title page ----------
+\begin{titlepage}
+\centering
+\vspace*{1.2in}
+{\large\bfseries UCS503 - Software Engineering (Project)\par}
+\vspace{0.8in}
+{\LARGE\bfseries SafeRoute\par}
+\vspace{4pt}
+{\normalsize A Crowdsourced Safety-Aware Navigation Web App\par}
+\vspace{0.9in}
+{\large\bfseries Submitted by:\par}
+\vspace{6pt}
+{\large \texttt{1024030176} Dhriti Handa\par}
+{\large \texttt{1024030180} Disha Kundra\par}
+\vspace{8pt}
+{\small Group: \texttt{3C16} BE Third Year, COE\par}
+\vspace{1.1in}
+{\large\bfseries Submitted to:\par}
+\vspace{6pt}
+{\small Dr. Paramveer Sidhu\par}
+\vfill
+{\large End-Semester Evaluation\par}
+{\large\bfseries Computer Science and Engineering Department\par}
+{\small Thapar Institute of Engineering and Technology, Patiala\par}
+\end{titlepage}
+
+\chapter*{Contents}
+{\renewcommand{\contentsname}{}\tableofcontents}
+
+% =====================================================================
+\chapter{Introduction}
+\section{Background and Context}
+When we walk home at night, we do not only ask ``which road is shortest?'' but also ``which road feels safe?''. Street lighting, foot traffic and past incidents can differ a lot between two roads that take the same time to walk. Today this choice is made by word of mouth, not by any tool.
+
+\textbf{SafeRoute} is an install-free web app that shows walking routes between any two places and ranks them by time and by safety. The user gets a \emph{fastest} and a \emph{safest} route on real roads, each with a safety score from 0 to 100 and the reasons behind it. Safety comes from crowdsourced reports, street lighting and open shops from OpenStreetMap, and the time of day: the score is lower at night.
+
+\textbf{Guiding principle (time-to-value).} Our proposal says to show a working end-to-end loop as early as possible. The mid-semester prototype did this with manually seeded data and a drawn map. This report describes the final system, which keeps that loop but replaces the seeded drawing with a real map, real walking roads, turn-by-turn navigation, live SOS tracking and automated tests.
+
+\subsection{Problem Statement}
+Google Maps and Apple Maps optimise only for time, distance and traffic. They give no safety information. The problem has three parts:
+\begin{itemize}
+\item \textbf{No safety option:} the shortest path may go through a dark or isolated street and the user cannot know in advance.
+\item \textbf{Safety and SOS apps do not navigate:} Safetipin collects safety data but is a planning tool for city governments; bSafe and Noonlight send SOS alerts but give no route advice.
+\item \textbf{No time-of-day awareness:} a street that is fine at 6~pm can feel very different at 11~pm.
+\end{itemize}
+
+\section{Existing Solutions and the Gap}
+Table~\ref{tab:compare} compares existing tools with SafeRoute. SafeRoute is the only one that combines walking routes, safety data and SOS in one install-free web app. (SMS delivery is real only when Twilio keys are configured; otherwise it is simulated, see Section~\ref{sec:modsecondary}.)
+
+\begin{table}[!htbp]
+\centering
+\begin{tabular}{|l|c|c|c|c|c|}
+\hline
+\textbf{Tool} & \textbf{\begin{tabular}[c]{@{}c@{}}Walking\\routing\end{tabular}} & \textbf{\begin{tabular}[c]{@{}c@{}}Safety\\data\end{tabular}} & \textbf{SOS} & \textbf{\begin{tabular}[c]{@{}c@{}}No\\install\end{tabular}} & \textbf{\begin{tabular}[c]{@{}c@{}}Time of\\day\end{tabular}} \\
+\hline
+Google / Apple Maps & Yes & No & No & Yes & No \\
+Safetipin & No & Yes & No & No & No \\
+bSafe / Noonlight & No & No & Yes & No & No \\
+SafeRoute & Yes & Yes & Yes & Yes & Yes \\
+\hline
+\end{tabular}
+\caption{Comparison with existing tools}\label{tab:compare}
+\end{table}
+
+\section{Project Objectives}
+\begin{enumerate}
+\item \textbf{Safety-aware routing:} compute a fastest route (time and distance only) and a safest route (distance weighted by risk).
+\item \textbf{Crowdsourced reporting:} users submit geotagged reports with an optional photo; each report raises the risk around its location.
+\item \textbf{Time-of-day awareness:} risk is increased at night, so routes and the safety layer change after dark.
+\item \textbf{Emergency sharing:} an SOS feature sends a live-location link to a saved contact.
+\item \textbf{Measurable evaluation:} the safest route should differ from the fastest route in at least 80\% of test cases that contain a low-safety segment.
+\end{enumerate}
+
+\section{Scope and Deliverables}
+Table~\ref{tab:deliv} shows the status of each deliverable at this end-semester evaluation, compared with the proposal.
+
+\begin{table}[!htbp]
+\centering\small
+\begin{tabular}{|>{\raggedright\arraybackslash}p{2.5in}|p{0.65in}|>{\raggedright\arraybackslash}p{2.55in}|}
+\hline
+\textbf{Deliverable} & \textbf{Status} & \textbf{Note} \\
+\hline
+Repository and architecture setup & Done & Flask backend + React frontend \\
+Reporting and storage schema & Done & SQLite (not PostGIS) \\
+Fastest and safest routing & Done & Real roads (OSRM); Dijkstra fallback \\
+Safety layer and night mode & Done & Reports, risk zones; night after 7~pm \\
+SOS quick-share & Done & Real SMS with Twilio; live tracking \\
+Web UI (all screens) & Done & React + Leaflet \\
+Frontend connected to API & Done & All screens use the API \\
+Real map & Done & Leaflet + OSM tiles (not Mapbox) \\
+IDW interpolation & Replaced & Distance decay + OSM lighting \\
+Automated tests & Done & pytest and Vitest \\
+Push alerts, CI/CD, load test, deploy & Pending & Not started \\
+\hline
+\end{tabular}
+\caption{Deliverable status at end-semester}\label{tab:deliv}
+\end{table}
+
+% =====================================================================
+\chapter{Methodology and Design}
+\section{System Architecture}
+\subsection{High-Level Design}
+SafeRoute has four parts. A React web client talks to a Flask REST API over HTTP/JSON. The API calls our own Python modules (safety scoring, route selection, SMS) and three free public services (place search, walking routes, street-lighting data), and stores everything in an SQLite database.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[font=\small,
+  box/.style={draw,rectangle,minimum height=0.8cm,align=center,inner sep=3pt},
+  arr/.style={-{Stealth[length=2mm]}}]
+\node[box,minimum width=11.9cm] (web) {\textbf{React web client (Vite, Leaflet)}\\Search, routes, navigation, report, SOS, tracking page};
+\node[box,minimum width=11.9cm,below=0.7cm of web] (api) {\textbf{Flask REST API} (\code{app.py})};
+\node[box,minimum width=5.3cm,below=0.9cm of api,xshift=-3.05cm] (own) {\textbf{Own modules}\\\code{navigate.py}, \code{scoring.py},\\\code{routing.py}, \code{safety.py},\\\code{notify.py}};
+\node[box,minimum width=5.3cm,minimum height=1.9cm,below=0.9cm of api,xshift=3.05cm] (ext) {\textbf{External services}\\Photon (search), OSRM (routes),\\Overpass (lighting), Twilio (SMS)};
+\node[box,minimum width=5.3cm,below=0.8cm of own] (db) {\textbf{SQLite database}\\+ \code{uploads/} for photos};
+\draw[arr] (web) -- node[right]{HTTP / JSON} (api);
+\draw[arr] (api.south) ++(-3.05cm,0) -- (own.north);
+\draw[arr] (api.south) ++(3.05cm,0) -- (ext.north);
+\draw[arr] (own.east) -- (ext.west);
+\draw[arr] (own) -- (db);
+\end{tikzpicture}
+\caption{Architecture of the final SafeRoute system}\label{fig:arch}
+\end{figure}
+
+\subsection{Core Workflow}
+\begin{enumerate}
+\item The user types a place (\code{GET /api/geocode}), picks a campus place or taps the map (\code{GET /api/reverse}).
+\item The app asks for routes (\code{GET /api/navigate}). The backend fetches walking routes and lighting data in parallel, scores every route and marks the fastest and the safest.
+\item The user compares the routes with the \emph{Safest | Fastest} toggle and starts turn-by-turn navigation.
+\item If the user sees a hazard, they send a report (\code{POST /api/reports}). The report affects the very next route request.
+\item In an emergency the user holds the SOS button; the contact receives an SMS with a live tracking link (\code{POST /api/sos}).
+\end{enumerate}
+
+\subsection{Technical Stack}
+Python and Flask~\cite{Pal26} for the backend, React~\cite{Met26} with Vite~\cite{Vit26} for the frontend, Leaflet~\cite{Aga26} for the map, and SQLite~\cite{SQL26} for the database. Place search uses Photon, walking routes use OSRM~\cite{LV11} and map data comes from OpenStreetMap~\cite{OSM26}. Table~\ref{tab:stack} compares the final stack with the mid-semester prototype and the proposal.
+
+\begin{table}[!htbp]
+\centering
+\begin{tabular}{|>{\raggedright\arraybackslash}p{0.85in}|>{\raggedright\arraybackslash}p{1.2in}|>{\raggedright\arraybackslash}p{1.95in}|>{\raggedright\arraybackslash}p{1.3in}|}
+\hline
+\textbf{Layer} & \textbf{Prototype} & \textbf{Final} & \textbf{Proposal} \\
+\hline
+Frontend & React, Vite & React, Vite, Leaflet & + Mapbox GL JS \\
+Database & SQLite & SQLite & PostgreSQL + PostGIS \\
+Routing & Own Dijkstra & OSRM walking routes; own Dijkstra as offline fallback & OSRM \\
+Gap filling & None & Distance-decay of reports; OSM lighting and shops & IDW interpolation~\cite{She68} \\
+SOS & Simulated SMS & Twilio SMS (simulated without keys); live tracking page & Real SMS / push \\
+Testing & Manual checks & pytest (24 tests), Vitest (16 tests) & pytest, Jest, GitHub Actions \\
+\hline
+\end{tabular}
+\caption{Prototype, final and planned stack}\label{tab:stack}
+\end{table}
+
+\subsection{Design Decisions}
+\begin{itemize}
+\item \textbf{Explainable scoring:} one transparent formula with a few constants decides the score, so it is easy to test and to explain. Every route carries the reasons behind its score (for example ``Lit along 62\% of the route'').
+\item \textbf{Stateless API:} all state is in the database, so the API can be scaled later.
+\item \textbf{Never block the user:} routes are ranked by safety but never hidden; the user chooses.
+\item \textbf{Graceful degradation:} every call to an outside service has a timeout and a cache. If routing is unreachable, the app falls back to the offline campus network and says so.
+\item \textbf{No API keys:} all services used for navigation are free and need no registration, so the project runs on any laptop.
+\end{itemize}
+
+\section{Data Design}
+The database has five tables (Table~\ref{tab:schema}). A road segment of the seeded campus network is an undirected \emph{edge} between two places (\emph{nodes}).
+
+\begin{table}[!htbp]
+\centering
+\begin{tabular}{|l|>{\raggedright\arraybackslash}p{3.9in}|}
+\hline
+\textbf{Table} & \textbf{Main columns} \\
+\hline
+\code{nodes} & code, name, lat, lng \\
+\code{edges} & id, u, v, name, risk (0 to 1), note \\
+\code{reports} & id, edge\_id (empty far from seeded roads), lat, lng, categories, description, photo, created \\
+\code{contacts} & id, name, phone \\
+\code{sos} & id, contact\_id, lat, lng, active, updated \\
+\hline
+\end{tabular}
+\caption{Database schema}\label{tab:schema}
+\end{table}
+
+\subsection{Seeded Campus Data}
+\code{seed.py} fills the database on first start with 13 places around the Thapar campus and the 20 road segments in Table~\ref{tab:edges}, with hand-assigned risk values. The prototype had 8 places and 9 segments; the south side (hostels, sports complex, market), the canteen/garden side and the north gate were added so that most trips have more than one sensible way to go. Place codes: G1 = Thapar Gate 1, A = Bus Stand Rd Jn, B = Library Block, C = Model Town Chowk, D = Station Rd Jn, E = Campus Rd Jn, F = Campus Rd North, BUS = Rajpura Bus Stand, H = Hostel Block, S = Sports Complex, M = Main Market, Q = Canteen Square, N = North Gate.
+
+\begin{table}[!htbp]
+\centering\small
+\begin{tabular}{|r|l|l|r|l|}
+\hline
+\textbf{ID} & \textbf{Segment} & \textbf{Road} & \textbf{Risk} & \textbf{Note} \\
+\hline
+1 & G1 -- A & Bus Stand Rd & 0.10 & Well-lit main road \\
+2 & A -- C & Model Town Ln & 0.80 & Dim stretch, 80 m \\
+3 & C -- D & Model Town Ln & 0.70 & Isolated, no foot traffic \\
+4 & D -- BUS & Station Rd & 0.30 & Mixed reports \\
+5 & A -- B & Bus Stand Rd & 0.10 & Well-lit, foot traffic \\
+6 & B -- E & Campus Rd & 0.10 & Verified safe \\
+7 & E -- F & Campus Rd & 0.15 & Verified safe \\
+8 & F -- BUS & Campus Rd & 0.10 & Verified safe, shops open \\
+9 & B -- D & Link Ln & 0.50 & Poorly lit after 8 pm \\
+10 & G1 -- H & Hostel Path & 0.45 & Unlit stretch behind the hostels \\
+11 & H -- S & Sports Rd & 0.20 & Open ground, floodlights \\
+12 & S -- C & Back Lane & 0.60 & Few people around after dark \\
+13 & S -- M & Market Rd & 0.15 & Busy, shops open late \\
+14 & M -- D & Market Link & 0.20 & Well lit, CCTV \\
+15 & M -- BUS & Rajpura Rd & 0.25 & Traffic, a few dark spots \\
+16 & G1 -- Q & Canteen Rd & 0.15 & Busy until late \\
+17 & Q -- B & Canteen Rd & 0.15 & Busy until late \\
+18 & Q -- E & Garden Path & 0.55 & Dark garden path, shortcut \\
+19 & E -- N & Campus Rd & 0.10 & Verified safe, guard post \\
+20 & N -- F & Campus Rd North & 0.15 & Verified safe \\
+\hline
+\end{tabular}
+\caption{Seeded road segments}\label{tab:edges}
+\end{table}
+
+\section{Implementation Details}
+\subsection{Module 1: Safety Score of Any Route}
+The scoring module (\code{scoring.py}) works for any walking route, not only the seeded roads. A route is sampled every 25~m and every sample point gets a risk $r\in[0,1]$ from the signals below. The constants are easy to explain and to tune; they are a transparent heuristic, not a trained model.
+
+\textbf{Step 1: environment (OpenStreetMap).} With $k=1.4$ at night and $k=0.6$ by day, a lit road lowers the base risk and an unlit road raises it; shops and services nearby lower it further:
+\[
+r_0=\max\bigl(0.02,\; 0.27 - 0.10\,k\,[\text{lit}] + 0.14\,k\,[\text{unlit}] - 0.035\min(n,4) - 0.05\,[\text{service}]\bigr)
+\]
+where $n$ is the number of shops and places within 70~m and \emph{service} means a police station, hospital or clinic within 200~m.
+
+\textbf{Step 2: community reports.} A report at distance $d<400$~m adds $c=\omega\cdot 0.5^{\,a/45}\cdot e^{-(d/140)^2}$, where $\omega$ depends on the category (past incident 0.85, isolated area 0.55, poor lighting 0.45, stray animals 0.30, construction 0.25, other 0.40) and $a$ is the age in days, so a report loses half of its weight every 45 days. Several reports combine as $\mathrm{rep}=1-\prod(1-c_i)$.
+
+\textbf{Step 3: seeded risk zones.} The seeded roads act as zones: $\mathrm{zone}=\max_j \rho_j\,e^{-(d_j/70)^2}$ for roads within 200~m.
+
+\textbf{Step 4: combine and apply night.}
+\[
+r=1-(1-r_0)(1-0.9\,\mathrm{rep})(1-0.7\,\mathrm{zone}),\qquad
+r\leftarrow\min(1,\;1.15\,r+0.03)\ \text{(night only)}.
+\]
+The risk is labelled \emph{safe} below 0.28, \emph{mixed} from 0.28 to 0.55 and \emph{risk} from 0.55.
+
+\textbf{Step 5: route score.} The sample risks are smoothed with a 3-point average. With $\ell_i$ the length each sample stands for, the average risk is $\bar r=\sum\ell_i r_i/\sum\ell_i$, the displayed score is $\mathrm{round}(100(1-\bar r))$, and the cost used to pick the safest route is
+\[
+W=\sum_i \ell_i\,(1+4\,r_i).
+\]
+As in the prototype, a fully risky stretch costs five times its length, so the safest route accepts a small detour to avoid it. The module also returns colour-coded stretches for the map, a list of stretches longer than 20~m that deserve a warning, the reasons (``Lit along 62\% of the route'', ``2 community reports nearby'') and a confidence level (\emph{high} with two or more nearby reports or three signals, \emph{medium} with at least one signal, otherwise \emph{low}).
+
+\subsection{Module 2: Route Generation and Selection}
+\code{navigate.py} puts the pieces together (Figure~\ref{fig:pipeline}).
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[font=\small,
+  box/.style={draw,rectangle,minimum height=0.9cm,minimum width=2.4cm,align=center,inner sep=3pt},
+  arr/.style={-{Stealth[length=2mm]}}]
+\node[box] (a) {OSRM\\candidate routes};
+\node[box,below=0.5cm of a] (b) {Overpass\\lighting + shops};
+\node[box,right=1.0cm of a,yshift=-0.7cm] (c) {Score every\\route};
+\node[box,right=1.0cm of c] (d) {Pick fastest\\and safest};
+\node[box,right=1.0cm of d] (e) {JSON to\\client};
+\draw[arr] (a.east) -- (c.west);
+\draw[arr] (b.east) -- (c.west);
+\draw[arr] (c) -- (d);
+\draw[arr] (d) -- (e);
+\end{tikzpicture}
+\caption{Route request pipeline (the two fetches run in parallel)}\label{fig:pipeline}
+\end{figure}
+
+\textbf{Candidate routes.} OSRM is asked for up to three alternatives. If fewer than three come back, two more routes are requested through points placed on either side of the middle of the trip (offset by 30\% of the distance, between 150~m and 450~m). Routes longer than 1.5 times the shortest are dropped, and a route is dropped as a duplicate when at least 85\% of its points lie within 30~m of one already kept. At most four routes remain.
+
+\textbf{Fastest and safest.} The fastest route minimises walking time (then distance); the safest minimises $W$. If the safest route is not clearly cheaper (its $W$ is above 97\% of the fastest route's), it is replaced by the fastest route: a detour that is not clearly safer is not worth taking. The response contains every route with its score, steps, coloured segments and reasons, plus a \code{diverges} flag.
+
+\textbf{Offline fallback.} If OSRM cannot be reached and both endpoints are within 400~m of seeded places, the prototype's graph router is used instead. It applies $r_\text{eff}=\min(1,1.25\,r)$ at night and the cost $w=d(1+4\,r_\text{eff})$ with Dijkstra's algorithm~\cite{Dij59} on the 13-place graph. The reply carries a notice and the underlying error, so the real reason is never hidden. Between far-apart places the API answers with a clear 503 error.
+
+\textbf{Outside services.} \code{providers.py} wraps Photon (with Nominatim as backup), OSRM and Overpass. Each call has a timeout of 6--10~s; results are cached (search 10~min, reverse geocoding and lighting data 1~h); failures are cached for at most 90~s so that a dead service is not retried on every request. All failures become one \code{ProviderError}. The \code{certifi} bundle is used for HTTPS, which fixes certificate errors on some macOS Python installations.
+
+\subsection{Module 3: Secondary Features}\label{sec:modsecondary}
+\textbf{REST API.} Table~\ref{tab:api} lists the endpoints.
+
+\begin{table}[!htbp]
+\centering\small
+\begin{tabular}{|l|>{\raggedright\arraybackslash}p{2.0in}|>{\raggedright\arraybackslash}p{2.1in}|}
+\hline
+\textbf{Method} & \textbf{Endpoint} & \textbf{Purpose} \\
+\hline
+GET & \code{/api/geocode}, \code{/api/reverse} & Search a place; name a dropped pin \\
+GET & \code{/api/navigate} & Routes between any two points, with safety scores \\
+GET & \code{/api/places} & Seeded campus places \\
+GET & \code{/api/route} & Graph route between two seeded places (offline mode) \\
+GET & \code{/api/heatmap} & Effective risk of every seeded segment \\
+POST/GET & \code{/api/reports} & Submit a report (+ photo); latest reports \\
+GET/POST & \code{/api/contacts} & List or add emergency contacts \\
+POST & \code{/api/contacts/<id>/}\newline\code{test-sms} & Send a harmless test SMS \\
+POST & \code{/api/sos} & Start an SOS session \\
+GET/PUT/DELETE & \code{/api/sos/<id>} & Read, update or end a session \\
+GET & \code{/api/sos/<id>/stream} & Live location stream (Server-Sent Events) \\
+GET & \code{/api/status} & SMS mode, public address, live service check \\
+GET/POST & \code{/admin}, \code{/api/demo/reset} & Read-only database view; restore seeded data \\
+\hline
+\end{tabular}
+\caption{Backend REST endpoints}\label{tab:api}
+\end{table}
+
+\textbf{Incident reporting.} A report has a location, issue types (poor lighting, isolated area, past incident, construction, stray animals), a description and an optional photo, saved under a random file name; only jpg, png, webp and gif files are accepted. If the report is within 250~m of a seeded road, that road's stored risk is raised as in the prototype (by 0.15, maximum 1); anywhere else the report is stored with no road and still influences every route near it through Step~2 of the scoring. Since routing reads the same tables, the next route request already uses the report.
+
+\textbf{SOS quick-share.} Holding the SOS button for 3 seconds creates an 8-character session for the chosen contact and sends the SMS \emph{``SafeRoute SOS: I need help. Follow my live location: <link>''}. While the alert is active the sender's browser sends its location every 5 seconds. The contact opens the link, a tracking page that listens to a Server-Sent Events stream~\cite{MDN26} so every update appears within about a second; it falls back to polling every 3 seconds if the stream drops. With Twilio~\cite{Twi26} keys in \code{.env} the SMS is real (phone numbers are normalised, a bare 10-digit number gets \texttt{+91}); without keys the message is printed in the server console and the screen says \emph{simulated}. A ``Send test SMS'' button checks the set-up without raising an alert.
+
+\textbf{Frontend.} The React app is one map screen with a left panel (planner) and floating controls. \emph{Planner}: two search boxes with campus quick-picks, ``My location'', map-tap pins, the Safest | Fastest toggle with a one-line trade-off (``Safest adds 150~m (+2~min) and scores 20 points higher'') and route cards with score rings. \emph{Map}: Streets, Satellite and Terrain base maps, colour-coded route stretches and a safety layer with reports. \emph{Navigation}: full-screen turn-by-turn steps, ETA, warnings for high-risk stretches ahead, optional voice, GPS or a ``demo walk'' (1$\times$ to 60$\times$) for presenting on a laptop, and automatic re-routing after three consecutive off-route readings. \emph{Night mode} switches on automatically between 7~pm and 6~am and can be toggled. \emph{Report} and \emph{SOS} sheets and the \emph{tracking page} complete the screens. A service-check dialog shows which outside services work.
+
+\textbf{Running the system.} \code{python app.py} in \code{code/backend} (the database is created and seeded automatically) and \code{npm install \&\& npm run dev} in \code{code/frontend}. After \code{npm run build}, Flask serves the app and the API from one address, which is needed for the phone/SMS demo. Tests run with \code{python -m pytest -q} and \code{npm test}.
+
+% =====================================================================
+\chapter{Results and Evaluation}
+\section{Evaluation Criteria}
+Our main metric is \textbf{route divergence}: the safest route should differ from the fastest in at least 80\% of test cases where the fastest route has a risky segment. Secondary criteria are listed in Table~\ref{tab:criteria}.
+
+\begin{table}[!htbp]
+\centering
+\begin{tabular}{|>{\raggedright\arraybackslash}p{2.2in}|>{\raggedright\arraybackslash}p{0.7in}|>{\raggedright\arraybackslash}p{2.6in}|}
+\hline
+\textbf{Metric} & \textbf{Target} & \textbf{Status} \\
+\hline
+Route divergence (seeded graph, night) & $\ge 80\%$ & Measured: 63\% (prototype: 43\%) \\
+Report changes the next route & Yes & Covered by an automated test \\
+Works when routing service is down & Yes & Covered by an automated test \\
+Automated tests pass & All & Frontend 16 of 16 passed \\
+Load test, uptime, user pilot & -- & Pending \\
+\hline
+\end{tabular}
+\caption{Evaluation criteria and status}\label{tab:criteria}
+\end{table}
+
+\section{Testing Methodology}
+\begin{itemize}
+\item \textbf{Unit testing:} the navigation maths in the frontend (distance along a route, off-route distance, next manoeuvre, risk warnings, formatting) is tested in \code{nav.test.js}.
+\item \textbf{Integration testing:} the Flask test client exercises the whole API. Photon, OSRM and Overpass are replaced by a small local mock server (\code{mock\_services.py}) with a deterministic scenario: the direct route crosses an unlit road, while a northern detour runs on a lit road with shops and a police station. This makes the tests repeatable without internet.
+\item \textbf{Behaviour tests:} at night the safest route must be the lit detour with a higher score; three ``past incident'' reports placed on the safest route must change which route is safest; night must be riskier than day; a report far from the seeded roads must leave the seeded heatmap unchanged; with routing switched off the API must return the demo-network fallback with a notice and a reason, or a 503 for far-apart places.
+\item \textbf{Regression floor for divergence:} a test over all $\binom{13}{2}=78$ place pairs requires that the toggle has a real choice (routes differ) in at least 25 of them at night.
+\item \textbf{UI testing:} six React Testing Library tests cover planning a trip, selecting a route, day/night re-query, search, sending a report and the Safest | Fastest toggle.
+\item \textbf{Divergence analysis:} a script applies the routing cost to every ordered pair of seeded places (Section~\ref{sec:div}).
+\end{itemize}
+
+\begin{table}[!htbp]
+\centering
+\begin{tabular}{|l|l|r|>{\raggedright\arraybackslash}p{2.1in}|}
+\hline
+\textbf{Suite} & \textbf{Tool} & \textbf{Tests} & \textbf{Covers} \\
+\hline
+\code{test\_api.py} & pytest & 14 & Places, routing, reports, SOS, SMS, admin, stream \\
+\code{test\_navigation.py} & pytest & 10 & Search, navigate, ranking, fallback, validation \\
+\code{nav.test.js} & Vitest & 10 & Navigation maths \\
+\code{App.test.jsx} & Vitest & 6 & Main user flows \\
+\hline
+\end{tabular}
+\caption{Automated test suites}\label{tab:tests}
+\end{table}
+
+\section{Performance Metrics}
+\subsection{Headline Route}
+For Thapar Gate 1 to Rajpura Bus Stand on the seeded network, the fastest route uses Link Lane (poorly lit) and Station Road (mixed); the safest stays on Campus Road. Table~\ref{tab:headline} shows the result. The values were obtained in the mid-semester prototype and are unchanged on the 13-place graph, because the added roads do not offer a better route for this pair.
+
+\begin{table}[!htbp]
+\centering
+\begin{tabular}{|l|l|r|r|r|}
+\hline
+\textbf{Setting} & \textbf{Route} & \textbf{Distance (m)} & \textbf{Time (min)} & \textbf{Avg.\ risk} \\
+\hline
+Day & Fastest & 976 & 12 & 0.26 \\
+Day & Safest & 1030 & 12 & 0.11 \\
+Night & Fastest & 976 & 12 & 0.32 \\
+Night & Safest & 1030 & 12 & 0.14 \\
+\hline
+\end{tabular}
+\caption{Fastest versus safest route, G1 to BUS}\label{tab:headline}
+\end{table}
+
+The safest route is only 54~m (about 5.5\%) longer but cuts the average risk by more than half (58\% by day, 56\% at night).
+
+\subsection{Route Divergence}\label{sec:div}
+A pair of places is a test case if its fastest route has at least one \emph{risk} segment (effective risk $\ge 0.6$). We ran the router for all ordered pairs of places and counted how often the safest route differs (Table~\ref{tab:div}). The script applies the same cost function as the router to the seeded graph; on the 8-place prototype graph it reproduces the earlier result exactly (28 cases, 12 diverging, and the headline route above).
+
+\begin{table}[!htbp]
+\centering
+\begin{tabular}{|l|r|r|r|r|}
+\hline
+\textbf{Graph, setting} & \textbf{Pairs} & \textbf{Test cases} & \textbf{Diverged} & \textbf{Rate} \\
+\hline
+Prototype (8 places), night & 56 & 28 & 12 & 43\% \\
+Final (13 places), night & 156 & 92 & 58 & 63\% \\
+Final (13 places), day & 156 & 42 & 30 & 71\% \\
+\hline
+\end{tabular}
+\caption{Route divergence on the seeded graphs}\label{tab:div}
+\end{table}
+
+When the routes diverge on the final graph at night, the safest route is on average 14.4\% longer and has 51\% lower average risk (by day: 18.8\% longer, 45\% lower risk). Increasing the risk weight in the cost from 4 to 8, 12 and 20 raises the night divergence only from 58 to 60 of 92 cases (65\%) and then stays flat. The 80\% target is therefore \textbf{not met} on the seeded network, but expanding it from 8 to 13 places improved divergence from 43\% to 63\%.
+
+\subsection{Effect of a Report}
+In the prototype, a ``Poor lighting'' report on Link Lane raised its risk from 0.50 to 0.65. The fastest route's night risk rose from 0.32 to 0.36, while the safest route stayed at 0.14 because it already avoids Link Lane. In the final system the effect is also visible on real roads: in the navigation test, three ``past incident'' reports placed on the middle of the safest route change which route is safest, and the reports appear in the route's reasons (``3 community reports nearby'').
+
+\subsection{Response Time}
+In the prototype, computing both routes took about 0.13~ms on average over 500 runs on the 8-place graph. In the final system the response time is dominated by the outside services (up to 10~s timeouts) and by scoring a route every 25~m against the reports and risk zones, so that figure no longer applies. Caching makes repeated requests fast, but we have not yet measured end-to-end latency or load on live services; this remains part of the planned load test.
+
+\section{Analysis}
+\begin{itemize}
+\item \textbf{Did we meet the objectives?} Safety-aware routing on real roads, reporting with photos, night mode and SOS with live tracking work end to end. The 80\% divergence target was \emph{not} met (63\% at night).
+\item \textbf{Why is divergence still below target?} All 34 non-diverging test cases (of 92) have Model Town Chowk (C), Station Rd Jn (D) or Main Market (M) as an endpoint; 24 involve C or D. C is connected only through three risky roads, so no safer path exists. For D and M the safer approach exists but is much longer, so the cost still prefers the direct road. The limit comes from the small map, not from the formula (see the weight test above).
+\item \textbf{What worked well?} One simple cost drives both modes; the same scoring works on any road, not only seeded ones; reports and night mode change the output immediately; the offline fallback and the mock services let us develop and demo without internet.
+\item \textbf{Challenges:} free public services can be slow, rate-limited or unreachable, so every call needed a timeout, a cache and a fallback. A certificate error on some macOS Python installations had to be fixed with \code{certifi}. OSRM often returns fewer than three alternatives, so we added via-point routes and a duplicate filter. SMS to Indian numbers needs extra carrier registration, so trial messages may be blocked.
+\item \textbf{Known gaps:} the safety constants are hand-tuned and not calibrated against real incidents or a user study; OpenStreetMap lighting tags are patchy, so many roads get a neutral estimate (shown as \emph{low} confidence); any request can raise a risk (no login, no rate limit, no upvotes); each tracking page polls the database once per second; the divergence figures are for the small seeded campus network, not for the real-road mode; the backend has no CI and no load test.
+\end{itemize}
+
+\section{Risks and Mitigations}
+\begin{table}[!htbp]
+\centering
+\begin{tabular}{|>{\raggedright\arraybackslash}p{1.35in}|>{\raggedright\arraybackslash}p{2.45in}|>{\raggedright\arraybackslash}p{1.7in}|}
+\hline
+\textbf{Risk} & \textbf{Mitigation} & \textbf{Status} \\
+\hline
+No data for new areas (cold start) & Neutral base risk, OSM lighting and shops; low confidence shown & Partly mitigated \\
+Fake reports & Rate limit, minimum upvotes & Not implemented \\
+OSRM complexity & Public OSRM service, own router only as fallback & Mitigated \\
+Outside service down or slow & Timeouts, caches, offline fallback with a visible notice & Implemented; covered by a test \\
+Slow queries at scale & Parallel fetch, caches; spatial indexes, load test & Load test pending \\
+SMS not delivered & Test-SMS button, simulated mode, Twilio logs & Depends on carrier rules \\
+\hline
+\end{tabular}
+\caption{Main risks and their status}\label{tab:risks}
+\end{table}
+
+% =====================================================================
+\chapter{Conclusion}
+\section{Summary of Work}
+We built SafeRoute as a React and Flask web app that finds walking routes between any two places on real roads, scores each route for safety from reports, street lighting, nearby shops and time of day, and lets the user choose between the safest and the fastest. It also provides turn-by-turn navigation, photo-supported incident reporting that immediately affects routing, and an SOS flow that sends a live-tracking link by SMS. The system degrades gracefully when outside services fail and is covered by 40 automated tests.
+
+\section{Key Findings}
+\begin{itemize}
+\item A simple cost $\ell(1+4r)$ steers routes away from risky roads: on the headline route a 54~m detour halved the average risk, and across diverging trips on the final graph the safest route cut average risk by about half for a mean detour of 14\%.
+\item Routing and reporting share one data source, so a report affects the very next route request.
+\item Divergence depends on map structure: it rose from 43\% to 63\% when the seeded network grew from 8 to 13 places, but changing the risk weight hardly mattered.
+\item Free public services are enough to build a working prototype, but only if every call has a timeout, a cache and a fallback.
+\end{itemize}
+
+\section{Future Work and Recommendations}
+\begin{enumerate}
+\item Calibrate the safety constants with a pilot of 10--20 peers and compare scores with their own judgement.
+\item Add login, rate limiting, report upvotes and recency weighting to resist fake reports.
+\item Move to PostgreSQL with PostGIS and a self-hosted OSRM; measure divergence on a real street network of Patiala to retest the 80\% target.
+\item Add GitHub Actions for the test suites, and run a load test on the routing and tracking endpoints.
+\item Add push alerts and deploy behind HTTPS, which browsers require for GPS on phones.
+\end{enumerate}
+
+\section{Final Remarks}
+SafeRoute shows that making safety a routing input is feasible with free tools and a transparent formula. The main lesson is to get one complete loop working early and let honest measurements, including the missed 80\% target, decide what to improve next.
+
+% =====================================================================
+\clearpage\phantomsection\addcontentsline{toc}{chapter}{Bibliography}
+\begin{thebibliography}{SQL26}
+\makeatletter\renewcommand\bibname{Bibliography}\makeatother
+\bibitem[Aga26]{Aga26} Vladimir Agafonkin. \emph{Leaflet: an open-source JavaScript library for interactive maps}. \url{https://leafletjs.com}. 2026.
+\bibitem[Dij59]{Dij59} Edsger W. Dijkstra. ``A Note on Two Problems in Connexion with Graphs''. In: \emph{Numerische Mathematik} 1.1 (1959), pp. 269--271.
+\bibitem[LV11]{LV11} Dennis Luxen and Christian Vetter. ``Real-Time Routing with OpenStreetMap Data''. In: \emph{Proceedings of the 19th ACM SIGSPATIAL International Conference on Advances in Geographic Information Systems}. 2011, pp. 513--516.
+\bibitem[MDN26]{MDN26} MDN Web Docs. \emph{Using server-sent events}. \url{https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events}. 2026.
+\bibitem[Met26]{Met26} Meta Open Source. \emph{React Documentation}. \url{https://react.dev}. 2026.
+\bibitem[OSM26]{OSM26} OpenStreetMap contributors. \emph{OpenStreetMap}. \url{https://www.openstreetmap.org}. 2026.
+\bibitem[Pal26]{Pal26} Pallets Projects. \emph{Flask Documentation}. \url{https://flask.palletsprojects.com}. 2026.
+\bibitem[She68]{She68} Donald Shepard. ``A Two-Dimensional Interpolation Function for Irregularly-Spaced Data''. In: \emph{Proceedings of the 23rd ACM National Conference}. 1968, pp. 517--524.
+\bibitem[SQL26]{SQL26} SQLite Consortium. \emph{SQLite Documentation}. \url{https://www.sqlite.org/docs.html}. 2026.
+\bibitem[Twi26]{Twi26} Twilio Inc. \emph{Programmable Messaging Documentation}. \url{https://www.twilio.com/docs/messaging}. 2026.
+\bibitem[Vit26]{Vit26} Vite Contributors. \emph{Vite Documentation}. \url{https://vite.dev}. 2026.
+\end{thebibliography}
+
+\end{document}
